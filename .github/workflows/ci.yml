@@ -1,7 +1,9 @@
 name: Build Testing CI CD
+
 on:
   push:
     branches: [main]
+
 permissions:
   contents: read
 
@@ -13,43 +15,93 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
-      - name: Build buildImage
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
-          docker build -t "$image" .
-          printf '%s' "$GHCR_TOKEN" |
-            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$image"
-          printf 'Published image: %s\n' "$image"
-  pullDockerImage:
-    needs: buildImage
-    runs-on: [self-hosted, testingcicd]
-    permissions:
-      packages: read
-    steps:
-      - name: Pull the published package
+
+      - name: Build and publish image
         shell: bash
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+
+          docker build -t "$image" .
+          printf '%s' "$GHCR_TOKEN" |
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          printf 'Published image: %s\n' "$image"
+
+  deployToKubernetes:
+    needs: buildImage
+    runs-on: [self-hosted, testingcicd]
+    permissions:
+      packages: read
+    steps:
+      - name: Pull image and roll out the new version
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/google/gopath/bin:$PATH"
+
+          cluster=testing-web
+          context="kind-$cluster"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+
           docker_config=$(mktemp -d)
-          printf 'Docker Config: %s\n' "$docker_config"
           trap 'rm -rf -- "$docker_config"' EXIT
+
           printf '%s' "$GHCR_TOKEN" |
             docker --config "$docker_config" login ghcr.io \
               --username "$GITHUB_ACTOR" --password-stdin
+
           docker --config "$docker_config" pull "$image"
-          docker image inspect "$image" --format 'Local image ID: {{.Id}}'
-          
-          # Deployment
-          printf '%s\n' "$PATH" | tr ':' '\n'
-          export PATH="/google/gopath/bin:$PATH"
-          kind load docker-image "$image" --name testingcicd
-          kubectl --context kind-testingcicd -n testing create deployment hello-runner \
-            --image="$image" --replicas=2 --dry-run=client -o yaml |
-            kubectl --context kind-testingcicd -n testing apply -f -
-          kubectl --context kind-testingcicd -n testing rollout status \
+          kind load docker-image "$image" --name "$cluster"
+
+          kubectl --context "$context" create namespace testing \
+            --dry-run=client -o yaml |
+            kubectl --context "$context" apply -f -
+
+          kubectl --context "$context" -n testing apply -f - <<YAML
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: hello-runner
+          spec:
+            replicas: 2
+            strategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxUnavailable: 0
+                maxSurge: 1
+            selector:
+              matchLabels:
+                app: hello-runner
+            template:
+              metadata:
+                labels:
+                  app: hello-runner
+              spec:
+                containers:
+                  - name: site
+                    image: "$image"
+                    imagePullPolicy: IfNotPresent
+                    readinessProbe:
+                      httpGet:
+                        path: /
+                        port: 80
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: hello-runner
+          spec:
+            type: NodePort
+            selector:
+              app: hello-runner
+            ports:
+              - port: 80
+                targetPort: 80
+                nodePort: 30088
+          YAML
+
+          kubectl --context "$context" -n testing rollout status \
             deployment/hello-runner --timeout=120s
