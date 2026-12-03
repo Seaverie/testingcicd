@@ -1,0 +1,25 @@
+name: Build Testing CI CD
+on:
+  push:
+    branches: [main]
+permission:
+  contents: read
+
+jobs:
+  buildImage:
+    runs-on: ubuntu-latest
+    permission:
+      contents: read
+      packages: write
+    steps:
+      - uses: action/checkout@v5
+      - name: Build buildImage
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          docker build -t "$image" .
+          printf '%s' "$GHCR_TOKEN" |
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          printf 'Published image: %s\n' "$image"
