@@ -43,3 +43,13 @@ jobs:
               --username "$GITHUB_ACTOR" --password-stdin
           docker --config "$docker_config" pull "$image"
           docker image inspect "$image" --format 'Local image ID: {{.Id}}'
+          
+          # Deployment
+          printf '%s\n' "$PATH" | tr ':' '\n'
+          export PATH="/google/gopath/bin:$PATH"
+          kind load docker-image "$image" --name preview
+          kubectl --context kind-preview -n default create deployment hello-runner \
+            --image="$image" --dry-run=client -o yaml |
+            kubectl --context kind-preview -n default apply -f -
+          kubectl --context kind-preview -n default rollout status \
+            deployment/hello-runner --timeout=120s
