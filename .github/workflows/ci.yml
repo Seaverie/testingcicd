@@ -49,7 +49,7 @@ jobs:
           export PATH="/google/gopath/bin:$PATH"
           kind load docker-image "$image" --name testingcicd
           kubectl --context kind-testingcicd -n testing create deployment hello-runner \
-            --image="$image" --dry-run=client -o yaml |
+            --image="$image" --replica=2 --dry-run=client -o yaml |
             kubectl --context kind-testingcicd -n testing apply -f -
           kubectl --context kind-testingcicd -n testing rollout status \
             deployment/hello-runner --timeout=120s
