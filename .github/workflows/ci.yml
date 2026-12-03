@@ -25,8 +25,7 @@ jobs:
             docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
           printf 'Published image: %s\n' "$image"
-
-  dockerImage:
+  pullDockerImage:
     needs: buildImage
     runs-on: [self-hosted, testingcicd]
     permissions:
