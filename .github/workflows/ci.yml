@@ -3,11 +3,13 @@ on:
   push:
     branches: [main]
 permissions:
+permissions:
   contents: read
 
 jobs:
   buildImage:
     runs-on: ubuntu-latest
+    permissions:
     permissions:
       contents: read
       packages: write
@@ -23,3 +25,24 @@ jobs:
             docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
           printf 'Published image: %s\n' "$image"
+
+  dockerImage:
+    needs: buildImage
+    runs-on: [self-hosted, testingcicd]
+    permissions:
+      packages: read
+    steps:
+      - name: Pull the published package
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          docker_config=$(mktemp -d)
+          printf 'Docker Config: %s\n' "$docker_config"
+          trap 'rm -rf -- "$docker_config"' EXIT
+          printf '%s' "$GHCR_TOKEN" |
+            docker --config "$docker_config" login ghcr.io \
+              --username "$GITHUB_ACTOR" --password-stdin
+          docker --config "$docker_config" pull "$image"
+          docker image inspect "$image" --format 'Local image ID: {{.Id}}'
